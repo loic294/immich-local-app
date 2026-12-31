@@ -49,6 +49,12 @@ an available display.
   information on demand without requiring a full sync. Offline replay uses the
   same resolver, while cached reads remain local.
 - Cache library data locally and browse cached content while offline.
+- Change each account's remote Immich URL in **Settings → Accounts → Remote
+  server URLs** when the same server moves to a new address. **Save and reload**
+  preserves account IDs, credentials, cached photos, and queued changes, and
+  works offline. Use only a trusted address for the same library: existing
+  credentials will be sent there. ISM connections remain separately configured
+  under **Storage & cache**.
 - Queue supported changes to favorites, visibility, ratings, and descriptions
   while offline, then replay them when the server reconnects.
 - Choose **Settings → General → Delete behavior**: Archive (the default) or

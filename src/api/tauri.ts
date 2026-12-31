@@ -159,6 +159,14 @@ export async function listAccounts(): Promise<Account[]> {
   return invoke<Account[]>("list_accounts");
 }
 
+/** Change an account's server address, preserving its identity and local cache. Reload after saving. */
+export async function updateAccountServerUrl(
+  accountId: string,
+  serverUrl: string,
+): Promise<Account> {
+  return invoke<Account>("update_account_server_url", { accountId, serverUrl });
+}
+
 /** Change which account is primary. */
 export async function setPrimaryAccount(accountId: string): Promise<void> {
   return invoke<void>("set_primary_account", { accountId });

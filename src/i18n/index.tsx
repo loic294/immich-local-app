@@ -263,8 +263,13 @@ const RESOURCES: Record<AppLocale, TranslationTree> = {
       clearCache: "Clear Cache",
       clearCacheHelp:
         "Clearing the cache will not affect your photos. They will be re-downloaded as needed.",
-      accountDescription:
-        "Sign out to connect to a different Immich server or change your API key.",
+      accountDescription: "Manage your signed-in accounts and their server addresses.",
+      accountServerUrls: "Remote server URLs",
+      accountServerUrl: "Immich server URL",
+      accountServerUrlsHelp:
+        "Change the address of the same Immich server, not a different library. Your credentials and cached photos are kept. Save and reload reconnects all accounts using the saved addresses, even offline. Only use a server you trust: your existing credentials will be sent there. ISM connections are configured separately under Storage & cache.",
+      saveAccountServerUrl: "Save and reload",
+      accountServerUrlFailed: "Could not save the server URL.",
       signOut: "Sign Out",
       currentVersion: "Current version: {version}",
       updatesChecking: "Checking for updates...",
@@ -905,8 +910,13 @@ const RESOURCES: Record<AppLocale, TranslationTree> = {
       clearCache: "Vider le cache",
       clearCacheHelp:
         "Vider le cache n'affectera pas vos photos. Elles seront retéléchargées au besoin.",
-      accountDescription:
-        "Déconnectez-vous pour vous connecter à un autre serveur Immich ou changer votre clé API.",
+      accountDescription: "Gérez vos comptes connectés et les adresses de leurs serveurs.",
+      accountServerUrls: "URL des serveurs distants",
+      accountServerUrl: "URL du serveur Immich",
+      accountServerUrlsHelp:
+        "Modifiez l'adresse du même serveur Immich, pas celle d'une autre photothèque. Vos identifiants et vos photos en cache sont conservés. Enregistrer et recharger reconnecte tous les comptes aux adresses enregistrées, même hors ligne. Utilisez uniquement un serveur de confiance : vos identifiants existants y seront envoyés. Les connexions ISM se configurent séparément dans Stockage et cache.",
+      saveAccountServerUrl: "Enregistrer et recharger",
+      accountServerUrlFailed: "Impossible d'enregistrer l'URL du serveur.",
       signOut: "Se déconnecter",
       currentVersion: "Version actuelle : {version}",
       updatesChecking: "Vérification des mises à jour...",

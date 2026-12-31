@@ -34,7 +34,7 @@ use commands::auth::{
     add_account_complete_oauth, add_account_oauth_url, add_account_with_key,
     add_account_with_password, authenticate, authenticate_with_password, check_server_connection,
     complete_oauth_flow, get_oauth_authorization_url, get_profile_image, list_accounts, logout,
-    remove_account, restore_session, set_primary_account,
+    remove_account, restore_session, set_primary_account, update_account_server_url,
 };
 use commands::folders::get_cached_folder_full_grid_layout;
 use commands::folders::{
@@ -340,6 +340,7 @@ pub fn main() {
             complete_oauth_flow,
             list_accounts,
             set_primary_account,
+            update_account_server_url,
             remove_account,
             add_account_with_key,
             add_account_with_password,

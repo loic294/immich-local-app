@@ -490,6 +490,26 @@ pub async fn list_accounts(state: tauri::State<'_, AppState>) -> Result<Vec<Acco
     state.db.list_accounts()
 }
 
+/// Persist a new address locally; the settings UI reloads to restore all clients.
+#[tauri::command]
+pub async fn update_account_server_url(
+    account_id: String,
+    server_url: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Account, String> {
+    log::info!("[accounts:url] updating account id={account_id}");
+    match state.db.update_account_server_url(&account_id, &server_url) {
+        Ok(account) => {
+            log::info!("[accounts:url] saved account id={account_id}; session reload required");
+            Ok(account)
+        }
+        Err(err) => {
+            log::error!("[accounts:url] failed account id={account_id}: {err}");
+            Err(err)
+        }
+    }
+}
+
 /// Change which account is primary. The primary account drives album creation
 /// and acts as the default for single-account code paths.
 #[tauri::command]

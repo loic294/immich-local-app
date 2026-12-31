@@ -1780,6 +1780,76 @@ impl Database {
         Ok(())
     }
 
+    /// Change an endpoint without replacing the account or its cached library.
+    pub fn update_account_server_url(&self, id: &str, server_url: &str) -> Result<Account, String> {
+        let url = reqwest::Url::parse(server_url.trim())
+            .map_err(|_| "Enter a valid HTTP or HTTPS server URL.".to_string())?;
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("Use an HTTP or HTTPS server URL without credentials, a query, or a fragment.".into());
+        }
+        let normalized_url = url.as_str().trim_end_matches('/');
+        let mut conn = self.open()?;
+        let tx = conn.transaction().map_err(|err| err.to_string())?;
+        let sql = format!("SELECT {} FROM accounts WHERE id = ?1", Self::ACCOUNT_COLUMNS);
+        let account = tx.query_row(&sql, params![id], Self::row_to_account)
+            .optional()
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| format!("account not found: {id}"))?;
+        let duplicate: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE rtrim(server_url, '/') = ?1 AND user_id = ?2 AND id <> ?3)",
+            params![normalized_url, account.user_id, id],
+            |row| row.get(0),
+        ).map_err(|err| err.to_string())?;
+        if duplicate {
+            return Err("This user already has an account at that server URL.".into());
+        }
+        tx.execute(
+            "UPDATE accounts SET server_url = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1",
+            params![id, normalized_url],
+        ).map_err(|err| err.to_string())?;
+
+        // Session restore still reads the legacy settings. Keep them aligned
+        // with the primary account, including when a different account was
+        // originally used to sign in.
+        let sql = format!("SELECT {} FROM accounts WHERE is_primary = 1", Self::ACCOUNT_COLUMNS);
+        let primary = tx.query_row(&sql, [], Self::row_to_account)
+            .map_err(|err| err.to_string())?;
+        let token_key = if primary.uses_cookie_auth() { "oauth_token" } else { "api_key" };
+        tx.execute(
+            "DELETE FROM settings WHERE key IN ('api_key', 'oauth_token', 'user_name')",
+            [],
+        ).map_err(|err| err.to_string())?;
+        for (key, value) in [
+            ("server_url", primary.server_url.as_str()),
+            (token_key, primary.token.as_str()),
+            ("user_id", primary.user_id.as_str()),
+        ] {
+            tx.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            ).map_err(|err| err.to_string())?;
+        }
+        if let Some(name) = primary.user_name.as_deref() {
+            tx.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('user_name', ?1)",
+                params![name],
+            ).map_err(|err| err.to_string())?;
+        }
+        let account = tx.query_row(
+            &format!("SELECT {} FROM accounts WHERE id = ?1", Self::ACCOUNT_COLUMNS),
+            params![id],
+            Self::row_to_account,
+        ).map_err(|err| err.to_string())?;
+        tx.commit().map_err(|err| err.to_string())?;
+        Ok(account)
+    }
+
     pub fn list_accounts(&self) -> Result<Vec<Account>, String> {
         let conn = self.open()?;
         let sql = format!(
@@ -5137,6 +5207,112 @@ mod account_local_navigation_tests {
 
     fn cleanup_db(path: &PathBuf) {
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn account_server_url_preserves_account_cache_and_offline_credentials() {
+        let path = test_db_path("account-server-url");
+        let db = Database::test_database(path.clone()).unwrap();
+        let account = db.upsert_account(
+            "https://old.example", "user", Some("Name"), Some("user@example.test"), "api_key", "key",
+        ).unwrap();
+        db.save_auth_credentials(&account.server_url, &account.token).unwrap();
+        let conn = db.open().unwrap();
+        conn.execute(
+            "INSERT INTO pending_mutations (asset_id, account_id, kind, payload_json, created_at)
+             VALUES ('photo', ?1, 'favorite', 'true', 'now')",
+            params![account.id],
+        ).unwrap();
+        let asset: AssetSummary = serde_json::from_value(serde_json::json!({
+            "id": "photo", "originalFileName": "photo.jpg",
+            "fileCreatedAt": "2026-01-01T12:00:00Z", "type": "IMAGE"
+        })).unwrap();
+        db.upsert_assets(&account.id, &[asset]).unwrap();
+        let updated = db.update_account_server_url(&account.id, "  https://new.example/immich///  ").unwrap();
+        assert_eq!(updated.server_url, "https://new.example/immich");
+        assert_eq!(updated.id, account.id);
+        assert_eq!(updated.token, account.token);
+        assert_eq!(updated.user_id, account.user_id);
+        assert_eq!(updated.user_email, account.user_email);
+        assert_eq!(updated.created_at, account.created_at);
+        assert!(updated.is_primary);
+        assert_eq!(db.get_auth_credentials().unwrap(), Some((updated.server_url.clone(), "key".into(), false)));
+        assert_eq!(db.get_user_info().unwrap(), Some(("user".into(), Some("Name".into()))));
+        for table in ["assets", "pending_mutations"] {
+            let count: i64 = conn.query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE account_id = ?1"),
+                params![account.id], |row| row.get(0),
+            ).unwrap();
+            assert_eq!(count, 1);
+        }
+        drop(conn);
+        drop(db);
+        let reopened = Database::test_database(path.clone()).unwrap();
+        assert_eq!(reopened.get_account(&account.id).unwrap().unwrap().server_url, updated.server_url);
+        drop(reopened);
+        cleanup_db(&path);
+    }
+
+    #[test]
+    fn account_server_url_secondary_change_keeps_primary_session_aligned() {
+        let path = test_db_path("account-server-url-secondary");
+        let db = Database::test_database(path.clone()).unwrap();
+        let first = db.upsert_account("https://first.example", "first", Some("First"), None, "api_key", "key").unwrap();
+        db.save_auth_credentials(&first.server_url, &first.token).unwrap();
+        for auth_type in ["oauth", "password"] {
+            let primary = db.upsert_account(&format!("https://{auth_type}.example"), "primary", None, None, auth_type, "session").unwrap();
+            db.set_primary_account(&primary.id).unwrap();
+            db.update_account_server_url(&first.id, "https://secondary.example").unwrap();
+            assert_eq!(db.get_account(&primary.id).unwrap().unwrap().server_url, primary.server_url);
+            assert_eq!(db.get_auth_credentials().unwrap(), Some((primary.server_url, "session".into(), true)));
+            assert_eq!(db.get_user_info().unwrap(), Some(("primary".into(), None)));
+            let updated = db.update_account_server_url(&primary.id, &format!("https://{auth_type}-new.example")).unwrap();
+            assert_eq!(db.get_auth_credentials().unwrap(), Some((updated.server_url, "session".into(), true)));
+        }
+        drop(db);
+        cleanup_db(&path);
+    }
+
+    #[test]
+    fn account_server_url_rejects_invalid_addresses_duplicates_and_missing_accounts() {
+        let path = test_db_path("account-server-url-invalid");
+        let db = Database::test_database(path.clone()).unwrap();
+        let first = db.upsert_account("https://first.example", "user", None, None, "api_key", "key").unwrap();
+        db.upsert_account("https://second.example", "user", None, None, "api_key", "other").unwrap();
+        for invalid in [
+            "", "not a URL", "ftp://example.test", "file:///tmp/server",
+            "https://name:secret@example.test", "https://example.test?token=secret",
+            "https://example.test/#fragment", "https://second.example/",
+        ] {
+            assert!(db.update_account_server_url(&first.id, invalid).is_err(), "{invalid}");
+            assert_eq!(db.get_account(&first.id).unwrap().unwrap().server_url, first.server_url);
+        }
+        assert!(db.update_account_server_url("missing", "https://new.example").is_err());
+        // Different users may legitimately use the same endpoint.
+        let different_user = db.upsert_account("https://third.example", "other-user", None, None, "api_key", "key2").unwrap();
+        assert!(db.update_account_server_url(&different_user.id, "http://localhost:2283/immich/").is_ok());
+        assert!(db.update_account_server_url(&different_user.id, "https://first.example").is_ok());
+        drop(db);
+        cleanup_db(&path);
+    }
+
+    #[test]
+    fn account_server_url_rolls_back_if_session_settings_cannot_be_saved() {
+        let path = test_db_path("account-server-url-rollback");
+        let db = Database::test_database(path.clone()).unwrap();
+        let account = db.upsert_account("https://old.example", "user", None, None, "api_key", "key").unwrap();
+        db.save_auth_credentials(&account.server_url, &account.token).unwrap();
+        let conn = db.open().unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER reject_url BEFORE INSERT ON settings
+             WHEN NEW.key = 'server_url' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;",
+        ).unwrap();
+        assert!(db.update_account_server_url(&account.id, "https://new.example").is_err());
+        assert_eq!(db.get_account(&account.id).unwrap().unwrap().server_url, account.server_url);
+        assert_eq!(db.get_auth_credentials().unwrap(), Some((account.server_url, "key".into(), false)));
+        drop(conn);
+        drop(db);
+        cleanup_db(&path);
     }
 
     #[test]

@@ -29,6 +29,7 @@ import { DaisyCalendarPicker } from "../components/Settings/DaisyCalendarPicker"
 import { StorageSettings } from "../components/Settings/StorageSettings";
 import { OfflineDownloadsSettings } from "../components/Settings/OfflineDownloadsSettings";
 import { AccountsBaseDirectorySettings } from "../components/Settings/AccountsBaseDirectorySettings";
+import { AccountServerUrlSettings } from "../components/Settings/AccountServerUrlSettings";
 import { PhonePhotosSettings } from "../components/Settings/PhonePhotosSettings";
 import { AlbumCreationSettings } from "../components/Settings/AlbumCreationSettings";
 import { AlbumStatisticsCard } from "../components/Settings/AlbumStatisticsCard";
@@ -1180,6 +1181,7 @@ export function SettingsPage({ onNavigate, onLogout }: SettingsPageProps) {
                     </ul>
                     <p className="mt-2 text-xs text-base-content/60">{t("account.restartHint")}</p>
                     <AccountsBaseDirectorySettings accounts={accounts.accounts} />
+                    <AccountServerUrlSettings accounts={accounts.accounts} />
                   </div>
                 ) : null}
 
